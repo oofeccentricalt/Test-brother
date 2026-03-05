@@ -1,0 +1,265 @@
+-- Harmless Empyrean-style Reanimate + Animator6D Player + Mobile Buttons
+-- No fling, no damage, visual hats/animations only
+-- Mobile buttons: Yellow → black bottom fade, white outline, bottom-right
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local StarterGui = game:GetService("StarterGui")
+
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local RootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- Speeds (local only)
+local WALK_SPEED = 7.5
+local RUN_SPEED = 28
+local DASH_SPEED = 50   -- local feel only
+local DASH_DURATION = 3
+
+-- States
+local RunMode = false
+local Dashing = false
+local dashEndTime = 0
+
+StarterGui:SetCore("SendNotification", {
+    Title = "Harmless Reanimate + Anim Player",
+    Text = "Visual only - Empyrean style + Animator6D",
+    Duration = 6
+})
+
+-- =============================================
+-- Minimal Empyrean-style Reanimate (visual hats/fake rig only)
+-- =============================================
+
+local Rig = nil
+local Attachments = {}
+local Aligns = {}
+
+local function StartReanimate()
+    -- Create fake R6 rig
+    Rig = Instance.new("Model")
+    Rig.Name = "ReanimateRig"
+    Rig.Parent = workspace
+
+    local hrp = Instance.new("Part")
+    hrp.Name = "HumanoidRootPart"
+    hrp.Size = Vector3.new(2, 1, 1)
+    hrp.Transparency = 1
+    hrp.CanCollide = false
+    hrp.Anchored = false
+    hrp.Parent = Rig
+
+    local hum = Instance.new("Humanoid")
+    hum.Parent = Rig
+    hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+
+    -- Basic R6 parts (invisible, just for motors)
+    local parts = {"Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"}
+    for _, name in parts do
+        local p = Instance.new("Part")
+        p.Name = name
+        p.Size = name:find("Arm") and Vector3.new(1,2,1) or name:find("Leg") and Vector3.new(1,2,1) or Vector3.new(2,2,1)
+        p.Transparency = 1
+        p.CanCollide = false
+        p.Parent = Rig
+    end
+
+    -- Simple motors (Animator6D will override C0)
+    local function makeMotor(p0, p1, c0, c1)
+        local m = Instance.new("Motor6D")
+        m.Part0 = p0
+        m.Part1 = p1
+        m.C0 = c0 or CFrame.new()
+        m.C1 = c1 or CFrame.new()
+        m.Parent = p0
+    end
+
+    makeMotor(hrp, Rig.Torso, CFrame.new(0,0,0), CFrame.new(0,0,0))
+    makeMotor(Rig.Torso, Rig.Head, CFrame.new(0,1,0), CFrame.new(0,-0.5,0))
+    makeMotor(Rig.Torso, Rig["Left Arm"], CFrame.new(-1,0.5,0), CFrame.new(0.5,0.5,0))
+    makeMotor(Rig.Torso, Rig["Right Arm"], CFrame.new(1,0.5,0), CFrame.new(-0.5,0.5,0))
+    makeMotor(Rig.Torso, Rig["Left Leg"], CFrame.new(-0.5,-1,0), CFrame.new(0,1,0))
+    makeMotor(Rig.Torso, Rig["Right Leg"], CFrame.new(0.5,-1,0), CFrame.new(0,1,0))
+
+    Rig.PrimaryPart = hrp
+    hrp.CFrame = RootPart.CFrame
+
+    -- Hide real character
+    for _, v in Character:GetDescendants() do
+        if v:IsA("BasePart") or v:IsA("Decal") then
+            v.Transparency = 1
+        end
+    end
+    Character.Parent = Rig  -- nest real char inside rig (common visual trick)
+
+    -- Hat alignment loop
+    local function onDescendantAdded(desc)
+        if desc:IsA("Accessory") then
+            local handle = desc:FindFirstChild("Handle")
+            if handle then
+                local mesh = handle:FindFirstChildOfClass("SpecialMesh") or handle:FindFirstChildOfClass("MeshPart")
+                if mesh then
+                    -- Simple align to closest part (expand as needed)
+                    local targetPart = Rig.Head  -- default head, customize per mesh id later
+                    table.insert(Aligns, {Part = handle, Target = targetPart})
+                end
+            end
+        end
+    end
+
+    Character.DescendantAdded:Connect(onDescendantAdded)
+    for _, d in Character:GetDescendants() do onDescendantAdded(d) end
+
+    -- Smooth follow loop
+    RunService.Heartbeat:Connect(function(dt)
+        if not Rig or not Rig.PrimaryPart then return end
+        Rig.PrimaryPart.CFrame = RootPart.CFrame
+
+        for _, align in Aligns do
+            if align.Part and align.Target then
+                local goal = align.Target.CFrame
+                align.Part.CFrame = align.Part.CFrame:Lerp(goal, 0.7)  -- smooth
+            end
+        end
+    end)
+
+    print("Visual reanimate loaded (hats aligned, no fling)")
+end
+
+task.spawn(StartReanimate)
+
+-- =============================================
+-- Animator6D Loader & Player
+-- =============================================
+
+if not getgenv().Animator6DLoadedPro then
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/gObl00x/Stuff/refs/heads/main/Animator6D.lua"))()
+    repeat task.wait() until getgenv().Animator6DLoadedPro
+end
+
+local PRIVATE_MODEL_ID = 84194316352503
+local model = game:GetObjects("rbxassetid://" .. PRIVATE_MODEL_ID)[1]
+assert(model, "Failed to load animation model")
+
+local Animations = {}
+local function scan(o)
+    if o:IsA("KeyframeSequence") then table.insert(Animations, o) end
+    for _, c in o:GetChildren() do scan(c) end
+end
+scan(model)
+
+local function PlayAnim(num, looped, audioId)
+    local kf = Animations[num]
+    if not kf then warn("Anim #"..num.." missing") return end
+
+    getgenv().Animator6DStop()
+    task.wait(0.03)
+    getgenv().Animator6D(kf, 1, looped \~= false)  -- plays on rig motors
+
+    if audioId then
+        local sound = Instance.new("Sound")
+        sound.SoundId = "rbxassetid://" .. audioId
+        sound.Volume = 0.8
+        sound.Parent = Rig.PrimaryPart
+        sound:Play()
+        Debris:AddItem(sound, 6)
+    end
+end
+
+local function SetRunMode(v)
+    RunMode = v
+    Humanoid.WalkSpeed = v and RUN_SPEED or WALK_SPEED
+end
+
+-- PC Controls
+UserInputService.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.LeftShift then SetRunMode(true) end
+
+    if i.KeyCode == Enum.KeyCode.Z   then PlayAnim(31, false, 134476689658544) end
+    if i.KeyCode == Enum.KeyCode.One then PlayAnim(29, false, nil) end
+    if i.KeyCode == Enum.KeyCode.Two then PlayAnim(32, false, 80308705848611) end
+    if i.KeyCode == Enum.KeyCode.R   then PlayAnim(30, false, 8038705848611) end
+end)
+
+UserInputService.InputEnded:Connect(function(i)
+    if i.KeyCode == Enum.KeyCode.LeftShift then SetRunMode(false) end
+end)
+
+Humanoid.WalkSpeed = WALK_SPEED
+
+-- =============================================
+-- MOBILE BUTTONS (Yellow fade black bottom, white outline, bottom right)
+-- =============================================
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "MobileControls"
+gui.ResetOnSpawn = false
+gui.Parent = Player:WaitForChild("PlayerGui")
+
+local function makeButton(text, yOffset, animNum, soundId, isToggle)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 120, 0, 50)
+    b.Position = UDim2.new(1, -140, 1, -yOffset)
+    b.AnchorPoint = Vector2.new(1,1)
+    b.Text = text
+    b.TextScaled = true
+    b.TextColor3 = Color3.new(1,1,1)
+    b.BackgroundColor3 = Color3.fromRGB(255,220,0)
+    b.BorderSizePixel = 0
+    b.Font = Enum.Font.GothamBold
+    b.Parent = gui
+
+    -- Yellow → black fade (bottom black)
+    local grad = Instance.new("UIGradient")
+    grad.Color = ColorSequence.new{
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255,220,0)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(0,0,0))
+    }
+    grad.Rotation = 90
+    grad.Parent = b
+
+    -- White outline
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.new(1,1,1)
+    stroke.Thickness = 2.5
+    stroke.Transparency = 0.15
+    stroke.Parent = b
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0,12)
+    corner.Parent = b
+
+    local pressT = TweenService:Create(b, TweenInfo.new(0.09), {Size = UDim2.new(0,108,0,45)})
+    local releaseT = TweenService:Create(b, TweenInfo.new(0.12), {Size = UDim2.new(0,120,0,50)})
+
+    local function trigger()
+        releaseT:Play()
+        if isToggle then
+            RunMode = not RunMode
+            SetRunMode(RunMode)
+        else
+            PlayAnim(animNum, false, soundId)
+        end
+    end
+
+    b.MouseButton1Down:Connect(function() pressT:Play() end)
+    b.MouseButton1Up:Connect(trigger)
+    b.TouchTap:Connect(trigger)
+end
+
+-- Buttons (bottom-right stack)
+makeButton("Z",  70,  31, 134476689658544)
+makeButton("1",  130, 29, nil)
+makeButton("2",  190, 32, 80308705848611)
+makeButton("R",  250, 30, 8038705848611)
+makeButton("Run",310, nil, nil, true)   -- toggle
+makeButton("STOP",370, nil, nil) do
+    getgenv().Animator6DStop()
+end
+
+print("Loaded: Empyrean visual reanimate + Animator6D + styled mobile buttons")
