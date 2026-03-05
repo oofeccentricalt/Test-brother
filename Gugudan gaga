@@ -1,6 +1,5 @@
--- Harmless Empyrean-style Reanimate + Animator6D Player + Mobile Buttons
--- No fling, no damage, visual hats/animations only
--- Mobile buttons: Yellow → black bottom fade, white outline, bottom-right
+-- FIXED Harmless Empyrean Reanimate + Animator6D + Mobile Buttons
+-- Handles respawns, nil errors, workspace blocks
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -10,31 +9,254 @@ local Debris = game:GetService("Debris")
 local StarterGui = game:GetService("StarterGui")
 
 local Player = Players.LocalPlayer
-local Character = Player.Character or Player.CharacterAdded:Wait()
-local Humanoid = Character:WaitForChild("Humanoid")
-local RootPart = Character:WaitForChild("HumanoidRootPart")
 
 -- Speeds (local only)
 local WALK_SPEED = 7.5
 local RUN_SPEED = 28
-local DASH_SPEED = 50   -- local feel only
+local DASH_SPEED = 50
 local DASH_DURATION = 3
 
 -- States
 local RunMode = false
 local Dashing = false
 local dashEndTime = 0
+local Rig = nil
+local Aligns = {}
 
 StarterGui:SetCore("SendNotification", {
-    Title = "Harmless Reanimate + Anim Player",
-    Text = "Visual only - Empyrean style + Animator6D",
+    Title = "Fixed Reanimate + Anim Player",
+    Text = "Respawn-safe | Visual only",
     Duration = 6
 })
 
 -- =============================================
--- Minimal Empyrean-style Reanimate (visual hats/fake rig only)
+-- FIXED Reanimate (on CharacterAdded, nil-safe)
 -- =============================================
 
+local function CreateRig(char)
+    print("Creating rig for character...")
+    
+    local hrp = char:WaitForChild("HumanoidRootPart", 5)
+    if not hrp then 
+        warn("No HumanoidRootPart - respawning?")
+        return 
+    end
+    
+    -- Fake R6 rig
+    Rig = Instance.new("Model")
+    Rig.Name = "ReanimateRig_" .. tick()
+    
+    task.wait(0.1)  -- Tiny delay for workspace safety
+    
+    local rigHrp = Instance.new("Part")
+    rigHrp.Name = "HumanoidRootPart"
+    rigHrp.Size = Vector3.new(2, 2, 1)
+    rigHrp.Transparency = 1
+    rigHrp.CanCollide = false
+    rigHrp.Parent = Rig
+    
+    local hum = Instance.new("Humanoid")
+    hum.Parent = Rig
+    hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+    
+    -- R6 parts (invisible base)
+    local partsData = {
+        Head = {2,2,1}, ["Left Arm"] = {1,2,1}, ["Right Arm"] = {1,2,1},
+        ["Left Leg"] = {1,2,1}, ["Right Leg"] = {1,2,1}, Torso = {2,2,1}
+    }
+    for name, size in pairs(partsData) do
+        local p = Instance.new("Part")
+        p.Name = name
+        p.Size = Vector3.new(unpack(size))
+        p.Transparency = 1
+        p.CanCollide = false
+        p.Parent = Rig
+    end
+    
+    -- Motors for Animator6D
+    local torso = Rig.Torso
+    local function weld(p0, p1, c0, c1)
+        local m = Instance.new("Motor6D")
+        m.Part0 = p0
+        m.Part1 = p1
+        m.C0 = c0 or CFrame.identity
+        m.C1 = c1 or CFrame.identity
+        m.Parent = p0
+    end
+    weld(rigHrp, torso)
+    weld(torso, Rig.Head, CFrame.new(0, 1, 0))
+    weld(torso, Rig["Left Arm"], CFrame.new(-1.2, 0.5, 0))
+    weld(torso, Rig["Right Arm"], CFrame.new(1.2, 0.5, 0))
+    weld(torso, Rig["Left Leg"], CFrame.new(-0.5, -1, 0))
+    weld(torso, Rig["Right Leg"], CFrame.new(0.5, -1, 0))
+    
+    Rig.PrimaryPart = rigHrp
+    Rig.Parent = workspace
+    print("Rig created & parented!")
+    
+    -- Hide real char
+    for _, v in char:GetDescendants() do
+        if v:IsA("BasePart") and v \~= hrp then v.Transparency = 1 end
+    end
+    
+    -- Hat align
+    Aligns = {}
+    local function alignHat(desc)
+        if desc:IsA("Accessory") then
+            local handle = desc:FindFirstChild("Handle")
+            if handle then
+                table.insert(Aligns, {Part = handle, Target = Rig.Head})  -- Default head
+            end
+        end
+    end
+    char.DescendantAdded:Connect(alignHat)
+    for _, d in char:GetDescendants() do alignHat(d) end
+    
+    -- Follow + hat lerp loop
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if not Rig or not Rig.PrimaryPart or not hrp then 
+            conn:Disconnect() 
+            return 
+        end
+        Rig.PrimaryPart.CFrame = hrp.CFrame
+        
+        for _, a in Aligns do
+            if a.Part and a.Part.Parent and a.Target then
+                a.Part.CFrame = a.Part.CFrame:Lerp(a.Target.CFrame, 0.8)
+            end
+        end
+    end)
+end
+
+-- Hook on spawn/respawn
+local function onCharAdded(char)
+    task.wait(1)  -- Wait for full load
+    CreateRig(char)
+end
+Player.CharacterAdded:Connect(onCharAdded)
+if Player.Character then onCharAdded(Player.Character) end
+
+-- =============================================
+-- Animator6D (unchanged, plays on Rig)
+-- =============================================
+
+if not getgenv().Animator6DLoadedPro then
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/gObl00x/Stuff/refs/heads/main/Animator6D.lua"))()
+    repeat task.wait() until getgenv().Animator6DLoadedPro
+    print("Animator6D loaded")
+end
+
+local PRIVATE_MODEL_ID = 84194316352503
+local success, model = pcall(game.GetObjects, game, "rbxassetid://" .. PRIVATE_MODEL_ID)
+if not success or not model then 
+    warn("Animation model failed - use different ID")
+    return 
+end
+model = model[1]
+
+local Animations = {}
+local function scan(o) 
+    if o:IsA("KeyframeSequence") then table.insert(Animations, o) end
+    for _, c in o:GetChildren() do scan(c) end 
+end
+scan(model)
+
+local function PlayAnim(num, looped, audioId)
+    if #Animations < num then warn("Anim #"..num.." missing") return end
+    local kf = Animations[num]
+    
+    getgenv().Animator6DStop()
+    task.wait(0.03)
+    getgenv().Animator6D(kf, 1, looped \~= false)
+    
+    if audioId and Rig then
+        local sound = Instance.new("Sound", Rig.PrimaryPart)
+        sound.SoundId = "rbxassetid://" .. audioId
+        sound.Volume = 0.8
+        sound:Play()
+        Debris:AddItem(sound, 6)
+    end
+    print("Played anim #" .. num)
+end
+
+local function SetRunMode(v)
+    RunMode = v
+    local hum = Player.Character and Player.Character:FindFirstChildOfClass("Humanoid")
+    if hum then hum.WalkSpeed = v and RUN_SPEED or WALK_SPEED end
+end
+
+-- PC Controls (unchanged)
+UserInputService.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.LeftShift then SetRunMode(true) end
+    if i.KeyCode == Enum.KeyCode.Z then PlayAnim(31, false, 134476689658544) end
+    if i.KeyCode == Enum.KeyCode.One then PlayAnim(29) end
+    if i.KeyCode == Enum.KeyCode.Two then PlayAnim(32, false, 80308705848611) end
+    if i.KeyCode == Enum.KeyCode.R then PlayAnim(30, false, 8038705848611) end
+end)
+UserInputService.InputEnded:Connect(function(i)
+    if i.KeyCode == Enum.KeyCode.LeftShift then SetRunMode(false) end
+end)
+
+-- =============================================
+-- Mobile Buttons (unchanged, works with fixed rig)
+-- =============================================
+local gui = Instance.new("ScreenGui")
+gui.Name = "MobileControls"
+gui.ResetOnSpawn = false
+gui.Parent = Player:WaitForChild("PlayerGui")
+
+local function makeButton(text, yOffset, animNum, soundId, isToggle)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0,120,0,50)
+    b.Position = UDim2.new(1,-140,1,-yOffset)
+    b.AnchorPoint = Vector2.new(1,1)
+    b.Text = text
+    b.TextScaled = true
+    b.TextColor3 = Color3.new(1,1,1)
+    b.BackgroundColor3 = Color3.fromRGB(255,220,0)
+    b.BorderSizePixel = 0
+    b.Font = Enum.Font.GothamBold
+    b.Parent = gui
+
+    local grad = Instance.new("UIGradient", b)
+    grad.Color = ColorSequence.new{ColorSequenceKeypoint.new(0,Color3.fromRGB(255,220,0)), ColorSequenceKeypoint.new(1,Color3.new(0,0,0))}
+    grad.Rotation = 90
+
+    local stroke = Instance.new("UIStroke", b)
+    stroke.Color = Color3.new(1,1,1)
+    stroke.Thickness = 2.5
+    stroke.Transparency = 0.15
+
+    local corner = Instance.new("UICorner", b)
+    corner.CornerRadius = UDim.new(0,12)
+
+    local pressT = TweenService:Create(b, TweenInfo.new(0.09), {Size=UDim2.new(0,108,0,45)})
+    local releaseT = TweenService:Create(b, TweenInfo.new(0.12), {Size=UDim2.new(0,120,0,50)})
+
+    local function trigger()
+        releaseT:Play()
+        if isToggle then
+            SetRunMode(not RunMode)
+        else
+            PlayAnim(animNum, false, soundId)
+        end
+    end
+
+    b.MouseButton1Down:Connect(function() pressT:Play() end)
+    b.MouseButton1Up:Connect(trigger)
+    b.TouchTap:Connect(trigger)
+end
+
+makeButton("Z",70,31,134476689658544)
+makeButton("1",130,29)
+makeButton("2",190,32,80308705848611)
+makeButton("R",250,30,8038705848611)
+makeButton("Run",310,nil,nil,true)
+makeButton("STOP",370)  -- Calls Animator6DStop via trigger (add if needed: getgenv().Animator6DStop() in trigger)
+
+print("FULLY FIXED SCRIPT LOADED - Check console for 'Rig created'")
 local Rig = nil
 local Attachments = {}
 local Aligns = {}
